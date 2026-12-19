@@ -734,26 +734,55 @@ export function apply(ctx) {
     return [...found];
   }
 
-  function collectMcpToolsMap() {
+  // DSH 0.3+ exposes tools.getAll(scope?); the old tools.definitions() was removed.
+  // Union the unscoped view with every live agent scope so both globally registered
+  // MCP tools and per-agent (on-demand loaded) tools are collected.
+  function collectVisibleToolDefinitions() {
     const toolsSvc = ctx.get('tools');
+    if (!toolsSvc || typeof toolsSvc.getAll !== 'function') return [];
+    const defs = new Map();
+    const addView = (scope) => {
+      try {
+        const list = toolsSvc.getAll(scope);
+        if (!Array.isArray(list)) return;
+        for (const def of list) {
+          if (def && typeof def.name === 'string' && !defs.has(def.name)) defs.set(def.name, def);
+        }
+      } catch {
+        // Scope may be disposing; ignore its view.
+      }
+    };
+    addView(undefined);
+    try {
+      const agentsSvc = ctx.get('agents');
+      if (agentsSvc && typeof agentsSvc.list === 'function') {
+        for (const agent of agentsSvc.list()) {
+          if (agent && agent.ctx) addView(agent);
+        }
+      }
+    } catch {
+      // Ignore agent enumeration failures; the unscoped view still counts.
+    }
+    return [...defs.values()];
+  }
+
+  function collectMcpToolsMap() {
     const byServer = {};
     const detailsByServer = {};
-    if (toolsSvc && typeof toolsSvc.definitions === 'function') {
-      for (const def of toolsSvc.definitions()) {
-        const m = MCP_TOOL_RE.exec(def.name);
-        if (!m) continue;
-        const [, srv, shortName] = m;
-        if (!byServer[srv]) {
-          byServer[srv] = [];
-          detailsByServer[srv] = [];
-        }
-        byServer[srv].push(def.name);
-        detailsByServer[srv].push({
-          name: def.name,
-          shortName,
-          description: (def.description || '').replace(/^This is a tool from the [^\n]+\n?/i, '').trim(),
-        });
+    for (const def of collectVisibleToolDefinitions()) {
+      const m = MCP_TOOL_RE.exec(def.name);
+      if (!m) continue;
+      const [, srv, shortName] = m;
+      if (!byServer[srv]) {
+        byServer[srv] = [];
+        detailsByServer[srv] = [];
       }
+      byServer[srv].push(def.name);
+      detailsByServer[srv].push({
+        name: def.name,
+        shortName,
+        description: (def.description || '').replace(/^This is a tool from the [^\n]+\n?/i, '').trim(),
+      });
     }
     const mgr = ctx.get('mcpManager');
     if (mgr && typeof mgr.list === 'function') {
@@ -797,13 +826,13 @@ export function apply(ctx) {
 
   function computeCurrentDeniedGlobalTools(sessionId) {
     const toolsSvc = ctx.get('tools');
-    if (!toolsSvc || typeof toolsSvc.definitions !== 'function') return [];
+    if (!toolsSvc || typeof toolsSvc.getAll !== 'function') return [];
     const { byServer } = collectMcpToolsMap();
     const { deniedTools } = computeEffectivePolicy(state, byServer, [], {
       sessionId,
       resolveParentSessionId,
     });
-    const knownGlobals = new Set(toolsSvc.definitions().map(d => d.name));
+    const knownGlobals = new Set(collectVisibleToolDefinitions().map(d => d.name));
     return [...deniedTools].filter(t => t !== 'run_code' && knownGlobals.has(t));
   }
 

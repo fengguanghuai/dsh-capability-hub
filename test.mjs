@@ -359,8 +359,11 @@ assert.equal(pausedPolicy.skillOverrides.get('skill-ops').reason, 'bundle-overri
         },
       },
     };
+    const demoMcpTool = { name: 'mcp__demo_mcp__queryRecords', description: 'query' };
     const toolsSvc = {
-      definitions: () => [{ name: 'mcp__demo_mcp__queryRecords', description: 'query' }],
+      // DSH 0.3+: tools.getAll(scope?) replaced the removed tools.definitions().
+      // Serve the MCP tool only from the agent scope to cover the per-agent view path.
+      getAll: (scope) => (scope === undefined ? [] : [demoMcpTool]),
       register: (def) => {
         registeredTool = def;
         return () => {};
